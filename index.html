@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Photo Booth</title>
+<style>
+  :root{
+    --sky:#cfeaf9;
+    --ink:#2f3b45;
+    --btn:#3a8dde;
+    --btn2:#5db0ff;
+    --beige:#efd6bf;
+    --white:#ffffff;
+    --shadow:0 6px 18px rgba(0,0,0,.15);
+  }
+  html,body{
+    margin:0;
+    background:var(--sky);
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, Inter, Arial, sans-serif;
+    color:var(--ink);
+  }
+  .wrap{
+    max-width:980px;
+    margin:24px auto 40px;
+    padding:0 16px;
+    text-align:center;
+  }
+  h1{ margin:0 0 10px; font-weight:800; letter-spacing:.2px; }
+  .deck{
+    display:flex; gap:18px; justify-content:center; flex-wrap:wrap; align-items:flex-start;
+  }
+  video{
+    width:360px; height:270px; background:#000; border-radius:14px; box-shadow:var(--shadow);
+    object-fit:cover;
+  }
+  .controls{ display:flex; gap:10px; justify-content:center; margin:10px 0 4px; flex-wrap:wrap; }
+  .btn{
+    border:0; border-radius:10px; padding:12px 18px; font-weight:700; color:#fff; cursor:pointer;
+    background:linear-gradient(135deg,var(--btn),var(--btn2)); box-shadow:0 8px 20px rgba(58,141,222,.35);
+    transition:transform .12s ease, filter .12s ease;
+  }
+  .btn:hover{ transform:translateY(-1px); filter:brightness(1.03); }
+  .btn:active{ transform:translateY(0); }
+  .frame-card{
+    width:400px; border-radius:20px; box-shadow:var(--shadow); background:var(--white);
+    padding:16px; position:relative;
+  }
+  /* A pretty CSS preview frame around the canvas so it looks nice on the page */
+  .pretty-shell{
+    border-radius:28px;
+    padding:16px;
+    background:
+      radial-gradient(180px 60px at 30px 30px rgba(0,0,0,0), rgba(0,0,0,0)),
+      linear-gradient(#fff,#fff) padding-box,
+      linear-gradient(160deg,#fbe7d4, #f4d2b7 40%, #fbe7d4) border-box;
+    border:10px solid transparent;
+  }
+  canvas{ display:block; width:100%; height:auto; border-radius:18px; background:#fff; }
+  .hint{ font-size:13px; opacity:.75; margin-top:6px; }
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>Photo Booth</h1>
+
+    <div class="deck">
+      <div>
+        <video id="video" autoplay playsinline></video>
+        <div class="controls">
+          <button class="btn" id="captureBtn">Capture Photo</button>
+          <button class="btn" id="downloadBtn">Download Collage</button>
+          <button class="btn" id="resetBtn" title="Clear captured photos">Reset</button>
+        </div>
+        <div class="hint">Tip: take up to 3 photos. New photos will replace the oldest.</div>
+      </div>
+
+      <div class="frame-card">
+        <div class="pretty-shell">
+          <!-- Canvas that shows exactly what will be downloaded -->
+          <canvas id="collage" width="800" height="1200"></canvas>
+        </div>
+      </div>
+    </div>
+  </div>
+
+<script>
+const video = document.getElementById('video');
+const collage = document.getElementById('collage');
+const ctx = collage.getContext('2d', { alpha: false });
+
+const photos = []; // will hold up to 3 Image objects
+
+// ==== CAMERA ===============================================================
+navigator.mediaDevices.getUserMedia({ video: { facingMode: "user" }, audio: false })
+  .then(stream => { video.srcObject = stream; })
+  .catch(err => { console.error(err); alert("Camera access failed. Check permissions."); });
+
+// ==== DRAWING THE FRAME (Canvas, so it appears in the download) ============
+function drawRoundedRect(g, x,y,w,h,r, fill, stroke, strokeW=4){
+  g.beginPath();
+  g.moveTo(x+r,y);
+  g.arcTo(x+w,y,x+w,y+h,r);
+  g.arcTo(x+w,y+h,x,y+h,r);
+  g.arcTo(x,y+h,x,y,r);
+  g.arcTo(x,y,x+w,y,r);
+  g.closePath();
+  if (fill){ g.fillStyle = fill; g.fill(); }
+  if (stroke){ g.lineWidth = strokeW; g.strokeStyle = stroke; g.stroke(); }
+}
+
+// simple flower doodle
+function drawFlower(g, cx, cy, scale=1, petal="#f6c9a1", center="#f0a869", leaf="#9bd59b"){
+  g.save(); g.translate(cx,cy); g.scale(scale, scale);
+
+  // leaves
+  g.fillStyle = leaf;
+  g.beginPath();
+  g.moveTo(-55, 40);
+  g.quadraticCurveTo(-85, 20, -60, -5);
+  g.quadraticCurveTo(-20, 10, -55, 40);
+  g.fill();
+  g.beginPath();
+  g.moveTo(-25, 55);
+  g.quadraticCurveTo(5, 35, -15, 5);
+  g.quadraticCurveTo(-45, 25, -25, 55);
+  g.fill();
+
+  // stem
+  g.strokeStyle = leaf; g.lineWidth = 8; g.lineCap = "round";
+  g.beginPath(); g.moveTo(-40, 60); g.quadraticCurveTo(-35, 10, -25, -10); g.stroke();
+
+  // petals
+  g.fillStyle = petal;
+  for(let i=0;i<5;i++){
+    g.save();
+    g.rotate((i*Math.PI*2)/5);
+    g.beginPath();
+    g.ellipse(0,-35,22,36,0,0,Math.PI*2);
+    g.fill();
+    g.restore();
+  }
+  // center
+  g.fillStyle = center;
+  g.beginPath(); g.arc(0,0,18,0,Math.PI*2); g.fill();
+
+  g.restore();
+}
+
+function drawFrame(){
+  // background
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0,0,collage.width,collage.height);
+
+  // outer soft border (beige)
+  drawRoundedRect(ctx, 24, 24, collage.width-48, collage.height-48, 36, "#fff7f0", "#e9cdb3", 12);
+
+  // inner white panel with a thin line
+  drawRoundedRect(ctx, 70, 110, collage.width-140, collage.height-220, 26, "#ffffff", "#e9cdb3", 6);
+
+  // title text
+  ctx.font = "bold 70px 'Segoe UI', Arial, sans-serif";
+  ctx.fillStyle = "#c08a57";
+  ctx.textAlign = "center";
+  ctx.fillText("Photo Booth", collage.width/2, 95);
+
+  // corner flowers
+  drawFlower(ctx, 120, collage.height-150, 0.9);
+  // a simple daisy bottom-right
+  ctx.save();
+  ctx.translate(collage.width-140, collage.height-110);
+  ctx.scale(1.0,1.0);
+  ctx.fillStyle = "#f6c9a1";
+  for(let i=0;i<6;i++){
+    ctx.save(); ctx.rotate(i*Math.PI/3);
+    ctx.beginPath(); ctx.ellipse(0,-28,18,28,0,0,Math.PI*2); ctx.fill();
+    ctx.restore();
+  }
+  ctx.fillStyle="#f0a869"; ctx.beginPath(); ctx.arc(0,0,14,0,Math.PI*2); ctx.fill();
+  ctx.restore();
+}
+
+// positions for the 3 smaller, centered photos inside the inner white panel
+function drawPhotos(){
+  // inner panel bounds (match drawFrame())
+  const panel = { x:70, y:110, w:collage.width-140, h:collage.height-220 };
+
+  // content area paddings inside the panel
+  const padX = 80, padTop = 70, padBottom = 90;
+  const areaW = panel.w - padX*2;
+  const areaH = panel.h - padTop - padBottom;
+
+  // three rows, equal spacing
+  const photoW = Math.min(520, areaW);   // keep nice small width
+  const photoH = Math.round(photoW * (3/5)); // 5:3 landscape look
+  const gap = Math.round((areaH - 3*photoH) / 2);
+
+  const x = panel.x + padX + Math.round((areaW - photoW)/2);
+  const y0 = panel.y + padTop;
+
+  photos.forEach((img, i) => {
+    const y = y0 + i * (photoH + gap);
+    // subtle rounded mask
+    const r = 18;
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(x+r,y);
+    ctx.arcTo(x+photoW,y,x+photoW,y+photoH,r);
+    ctx.arcTo(x+photoW,y+photoH,x,y+photoH,r);
+    ctx.arcTo(x,y+photoH,x,y,r);
+    ctx.arcTo(x,y,x+photoW,y,r);
+    ctx.closePath();
+    ctx.clip();
+    ctx.drawImage(img, x, y, photoW, photoH);
+    ctx.restore();
+
+    // white outline around each photo for a cute border
+    ctx.lineWidth = 6;
+    ctx.strokeStyle = "rgba(255,255,255,.9)";
+    ctx.strokeRect(x+3, y+3, photoW-6, photoH-6);
+  });
+}
+
+function render(){
+  drawFrame();
+  drawPhotos();
+}
+
+// ==== CAPTURE / DOWNLOAD / RESET ==========================================
+document.getElementById('captureBtn').addEventListener('click', () => {
+  // grab a frame from the video
+  const t = document.createElement('canvas');
+  t.width = video.videoWidth || 1280;
+  t.height = video.videoHeight || 720;
+  const g = t.getContext('2d');
+  g.drawImage(video, 0, 0, t.width, t.height);
+
+  const img = new Image();
+  img.onload = () => {
+    if (photos.length === 3) photos.shift(); // rolling buffer of 3
+    photos.push(img);
+    render();
+  };
+  img.src = t.toDataURL("image/jpeg", 0.92);
+});
+
+document.getElementById('downloadBtn').addEventListener('click', () => {
+  render(); // ensure latest frame+photos are drawn
+  const link = document.createElement('a');
+  link.download = 'photobooth_collage.png';
+  link.href = collage.toDataURL('image/png');
+  link.click();
+});
+
+document.getElementById('resetBtn').addEventListener('click', () => {
+  photos.length = 0;
+  render();
+});
+
+// first paint
+render();
+</script>
+</body>
+</html>
